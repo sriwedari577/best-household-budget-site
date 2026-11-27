@@ -20,7 +20,7 @@ export function plannerView() {
       <input id="in-household" type="number" min="1" max="12" step="1" value="${state.household}" inputmode="numeric">
     </label>
     <label>Penghasilan sebulan (Rp)
-      <input id="in-income" type="number" min="0" step="1" value="${state.income}" inputmode="numeric">
+      <input id="in-income" type="text" value="${formatGrouped(state.income)}" inputmode="numeric" autocomplete="off">
     </label>
     <label>Target tabungan: <output id="out-saving-pct">${state.savingPercent}%</output>
       <input id="in-saving" type="range" min="0" max="30" step="1" value="${state.savingPercent}">
@@ -53,6 +53,18 @@ export function plannerView() {
 </section>`;
 }
 
+// Tampilan ribuan untuk input penghasilan: nilai numeriknya tetap sama,
+// hanya tampilannya yang memakai pemisah ribuan (7.500.000).
+function formatGrouped(n) {
+  const v = Math.max(0, Math.round(Number(n) || 0));
+  return v.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
+
+function parseGrouped(s) {
+  const digits = String(s ?? '').replace(/[^\d]/g, '');
+  return digits ? Number(digits) : 0;
+}
+
 export function mountPlanner() {
   const householdInput = document.getElementById('in-household');
   const incomeInput = document.getElementById('in-income');
@@ -61,14 +73,14 @@ export function mountPlanner() {
 
   function recompute() {
     const household = Math.min(12, Math.max(1, Math.round(Number(householdInput.value) || 1)));
-    const income = Math.max(0, Number(incomeInput.value) || 0);
+    const income = Math.min(999999999999, Math.max(0, parseGrouped(incomeInput.value)));
     const savingPct = Math.min(30, Math.max(0, Number(savingInput.value) || 0));
     state.household = household;
     state.income = income;
     state.savingPercent = savingPct;
     saveState();
     householdInput.value = String(household);
-    incomeInput.value = String(income);
+    incomeInput.value = incomeInput.value.trim() === '' ? '' : formatGrouped(income);
     pctOut.textContent = savingPct + '%';
     const benchmarkTotal = TOTAL_PER_CAPITA * household;
     const savingAmount = Math.round((income * savingPct) / 100);
