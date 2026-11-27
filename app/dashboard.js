@@ -1,10 +1,24 @@
 // Ringkasan: patokan BPS, donat pangsa, posisi uang rumah tangga bulan ini,
 // dan jalan pintas ke semua alat. Angka patokan selalu berlabel sumbernya.
 
-import { GROUPS, FOOD_COMPONENTS, SOURCE_LABEL, TOTAL_PER_CAPITA, FOOD_PER_CAPITA, NONFOOD_PER_CAPITA } from './data.js';
-import { rupiah, persen, escapeHtml } from './format.js';
-import { state, totalExpenses, billsTotals, goalProgress } from './store.js';
+import { GROUPS, FOOD_COMPONENTS, SOURCE_LABEL, TOTAL_PER_CAPITA, FOOD_PER_CAPITA, NONFOOD_PER_CAPITA, groupById } from './data.js';
+import { rupiah, persen, escapeHtml, tanggalIndo } from './format.js';
+import { state, totalExpenses, billsTotals, goalProgress, expensesByGroup } from './store.js';
 import { donutChart, barRows } from './charts.js';
+
+// Label jatuh tempo yang sama dengan halaman Tagihan: tanggal bulan ini
+// (dibatasi hari ke-28) plus selisih hari dari hari ini.
+function dueText(dueDay) {
+  const now = new Date();
+  const due = new Date(now.getFullYear(), now.getMonth(), Math.min(Number(dueDay) || 1, 28));
+  const dateText = tanggalIndo(
+    `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}`,
+  );
+  const diff = Math.round((due - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+  if (diff === 0) return `hari ini (${dateText})`;
+  if (diff > 0) return `${diff} hari lagi (${dateText})`;
+  return `lewat ${Math.abs(diff)} hari (${dateText})`;
+}
 
 export function dashboardView() {
   const household = Math.max(1, Number(state.household) || 1);
@@ -21,6 +35,56 @@ export function dashboardView() {
         )
         .join('')
     : `<li class="muted">Belum ada tujuan. <a href="#/tujuan">Buat tujuan tabungan pertama &rarr;</a></li>`;
+  // Bukti tambahan dari state yang sudah ada: tagihan mendatang, rencana vs
+  // aktual per kelompok (aritmatika yang sama dengan halaman Perencana:
+  // rencana = (penghasilan − tabungan) × pangsa BPS), dan catatan terakhir.
+  // Tidak ada angka baru: semua nilai berasal dari state/data yang ada.
+  const spendable = state.income - Math.round((state.income * state.savingPercent) / 100);
+  const planByGroup = Object.fromEntries(GROUPS.map((g) => [g.id, Math.round((spendable * g.share) / 100)]));
+  const actualByGroup = expensesByGroup();
+  const upcoming = [...state.bills]
+    .filter((b) => !b.paid)
+    .sort((a, b) => (a.dueDay || 0) - (b.dueDay || 0));
+  const billsHtml = upcoming.length
+    ? `<ul class="bill-list">${upcoming
+        .map(
+          (b) => `<li><div><strong>${escapeHtml(b.name)}</strong><span class="muted small"> · jatuh tempo ${dueText(b.dueDay)}</span></div><span class="num">${rupiah(b.amount)}</span></li>`,
+        )
+        .join('')}</ul>`
+    : `<p class="muted">Tidak ada tagihan yang belum dibayar.</p>`;
+  const barGroups = GROUPS.filter((g) => (actualByGroup[g.id] || 0) > 0).sort(
+    (a, b) => (actualByGroup[b.id] || 0) - (actualByGroup[a.id] || 0),
+  );
+  const barsHtml = barGroups.length
+    ? `<div class="bars-compact">${barRows(
+        barGroups.map((g) => ({
+          label: g.name,
+          value: actualByGroup[g.id],
+          display: `${rupiah(actualByGroup[g.id])} dari rencana ${rupiah(planByGroup[g.id])} · ${persen((actualByGroup[g.id] / Math.max(planByGroup[g.id], 1)) * 100, 1)}`,
+          color: actualByGroup[g.id] > planByGroup[g.id] ? '#a83c2e' : g.color,
+        })),
+        Math.max(1, ...barGroups.map((g) => planByGroup[g.id])),
+      )}</div>`
+    : `<p class="muted">Belum ada pengeluaran tercatat — batang muncul setelah ada catatan di halaman Catat.</p>`;
+  const overGroups = GROUPS.filter((g) => (actualByGroup[g.id] || 0) > planByGroup[g.id] && planByGroup[g.id] > 0);
+  // Ambang alert = rencana perencana yang sama dengan batang di atas
+  // (bukan patokan BPS per kapita), agar keduanya tidak pernah berbeda.
+  // QC: ambang ini sengaja tidak memakai patokan per kapita × anggota.
+  const alertHtml = overGroups.length
+    ? `<p class="alert" role="alert">Perhatian: ${overGroups
+        .map((g) => `${escapeHtml(g.name)} tercatat ${rupiah(actualByGroup[g.id])}, melewati rencana ${rupiah(planByGroup[g.id])}`)
+        .join('; ')}. <a href="#/catat">Lihat catatan &rarr;</a></p>`
+    : '';
+  const recent = [...state.expenses]
+    .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.created || 0) - (a.created || 0))
+    .slice(0, 3);
+  const recentHtml = recent.length
+    ? `<ul class="expense-list">${recent
+        .map(
+          (e) => `<li><div><strong>${escapeHtml(e.name)}</strong><span class="muted small"> · ${escapeHtml(groupById(e.group).name)} · ${tanggalIndo(e.date)}</span></div><span class="num">${rupiah(e.amount)}</span></li>`,
+        )
+        .join('')}</ul>`
+    : `<p class="muted">Belum ada pengeluaran. <a href="#/catat">Catat pengeluaran pertama &rarr;</a></p>`;
   return `
 <h1>Dompet rumah tangga, satu halaman.</h1>
 <p class="lede">Ringkasan belanja rumah tangga sebulan: patokan nasional dari BPS di samping catatan Anda sendiri. Semua angka patokan adalah <strong>rata-rata per kapita per bulan</strong> — kalikan dengan jumlah anggota rumah tangga untuk contoh rumah tangga Anda.</p>
@@ -30,6 +94,20 @@ export function dashboardView() {
   <article class="kpi"><p class="kpi-label">Bukan makanan</p><p class="kpi-num">${rupiah(NONFOOD_PER_CAPITA)}</p><p class="kpi-note">${persen(49.9)} dari total</p></article>
   <article class="kpi"><p class="kpi-label">Contoh ${household} orang × patokan</p><p class="kpi-num">${rupiah(householdTotal)}</p><p class="kpi-note">Contoh turunan, bukan angka BPS</p></article>
 </section>
+<div class="grid-2">
+  <section class="card" aria-label="Tagihan mendatang">
+    <h2>Tagihan mendatang</h2>
+    <p class="muted">Belum dibayar, diurutkan dari yang paling dekat jatuh temponya.</p>
+    ${billsHtml}
+    <p><a href="#/tagihan">Kelola tagihan &rarr;</a></p>
+  </section>
+  <section class="card" aria-label="Anggaran vs aktual">
+    <h2>Anggaran vs aktual</h2>
+    <p class="muted">Tercatat di halaman Catat dibanding rencana dari penghasilan di halaman Perencana.</p>
+    ${barsHtml}
+    <p><a href="#/perencana">Lihat rencana per kelompok &rarr;</a></p>
+  </section>
+</div>
 <div class="grid-2">
   <section class="card" aria-label="Pangsa pengeluaran">
     <h2>Ke mana perginya uang itu?</h2>
@@ -49,6 +127,13 @@ export function dashboardView() {
     <ul class="goal-mini">${goalCards}</ul>
   </section>
 </div>
+${alertHtml}
+<section class="card" aria-label="Terakhir dicatat">
+  <h2>Terakhir dicatat</h2>
+  <p class="muted">Tiga pengeluaran terbaru dari halaman Catat.</p>
+  ${recentHtml}
+  <p><a href="#/catat">Lihat semua catatan &rarr;</a></p>
+</section>
 <section class="card" aria-label="Komponen makanan terbesar">
   <h2>Lima komponen makanan terbesar</h2>
   <p class="muted">Per kapita per bulan, ${SOURCE_LABEL}. Makanan dan minuman jadi adalah pos makanan terbesar — memasak di rumah adalah pengungkit paling besar.</p>
