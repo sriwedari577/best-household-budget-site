@@ -6,18 +6,30 @@ import { rupiah, persen, escapeHtml, tanggalIndo } from './format.js';
 import { state, totalExpenses, billsTotals, goalProgress, expensesByGroup } from './store.js';
 import { donutChart, barRows } from './charts.js';
 
-// Label jatuh tempo yang sama dengan halaman Tagihan: tanggal bulan ini
-// (dibatasi hari ke-28) plus selisih hari dari hari ini.
-function dueText(dueDay) {
+// Strip-lokal "Tagihan mendatang": kemunculan BERIKUTNYA tiap tagihan,
+// bukan tanggal bulan ini seperti halaman Tagihan (bills.js/dueLabel tidak
+// disentuh). Bila dueDay sudah lewat bulan ini, pakai bulan depan; hari
+// dibatasi ke-28, sama seperti halaman Tagihan.
+// Reviser: roll-forward menjaga strip selalu menunjuk tanggal depan.
+function nextDueDate(dueDay) {
   const now = new Date();
-  const due = new Date(now.getFullYear(), now.getMonth(), Math.min(Number(dueDay) || 1, 28));
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const day = Math.min(Number(dueDay) || 1, 28);
+  const due = new Date(now.getFullYear(), now.getMonth(), day);
+  if (due < today) return new Date(now.getFullYear(), now.getMonth() + 1, day);
+  return due;
+}
+
+function nextDueText(dueDay) {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const due = nextDueDate(dueDay);
   const dateText = tanggalIndo(
     `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}`,
   );
-  const diff = Math.round((due - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+  const diff = Math.round((due - today) / 86400000);
   if (diff === 0) return `hari ini (${dateText})`;
-  if (diff > 0) return `${diff} hari lagi (${dateText})`;
-  return `lewat ${Math.abs(diff)} hari (${dateText})`;
+  return `${diff} hari lagi (${dateText})`;
 }
 
 export function dashboardView() {
@@ -44,11 +56,11 @@ export function dashboardView() {
   const actualByGroup = expensesByGroup();
   const upcoming = [...state.bills]
     .filter((b) => !b.paid)
-    .sort((a, b) => (a.dueDay || 0) - (b.dueDay || 0));
+    .sort((a, b) => nextDueDate(a.dueDay) - nextDueDate(b.dueDay));
   const billsHtml = upcoming.length
     ? `<ul class="bill-list">${upcoming
         .map(
-          (b) => `<li><div><strong>${escapeHtml(b.name)}</strong><span class="muted small"> · jatuh tempo ${dueText(b.dueDay)}</span></div><span class="num">${rupiah(b.amount)}</span></li>`,
+          (b) => `<li><div><strong>${escapeHtml(b.name)}</strong><span class="muted small"> · jatuh tempo ${nextDueText(b.dueDay)}</span></div><span class="num">${rupiah(b.amount)}</span></li>`,
         )
         .join('')}</ul>`
     : `<p class="muted">Tidak ada tagihan yang belum dibayar.</p>`;
